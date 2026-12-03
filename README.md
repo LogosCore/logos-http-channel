@@ -4,7 +4,7 @@ HTTP channel module for Logos.
 
 ## Purpose
 
-Receives HTTP requests (any method, any path) with a binary payload, extracts the build id (16 raw bytes) and the minion's ciphertext, and forwards them to the Logos core sync endpoint: the ciphertext as the raw request body, the ids in `Logos-*` headers. Packs core's reply back into the same binary format for the response. A minion may also keep a [WebSocket](#websocket) open, which the channel carries over a connection socket to core.
+Receives HTTP requests (any method, any path) with a binary payload, extracts the build id (16 raw bytes) and the minion's ciphertext, and forwards them to the Logos core sync endpoint: the ciphertext as the raw request body, the ids in `Logos-*` headers. Packs core's reply back into the same binary format for the response. A minion may also keep a [WebSocket](#websocket) open, which the channel carries over a connection socket to core. It also [distributes files](#file-distribution): the files an operation keeps, each at the path its distribution strategy names.
 
 Uses `github.com/logoscore/logos-golang-protocol` for the sync call's types and headers, and `logos-golang-channel-core`'s `syncclient.ReadReply` to read core's reply and `connclient` for the WebSockets' sockets to core. It opens no control link: it has no bind kind, so core never calls it.
 
@@ -130,7 +130,9 @@ For testing: to reproduce what minions see over a slow link, the channel
 can slow every message it carries. With `SIMULATE_LATENCY=true` it declares
 two more management properties, `simulated_latency` (default `0s`) and
 `simulated_latency_jitter` (default `0` %), which core sets live like any
-other. Without it neither exists and nothing is ever delayed.
+other. Without it neither exists and nothing is ever delayed. It slows
+minion messages alone: [file downloads](#file-distribution) are not
+delayed.
 
 - **Each way.** A message waits `simulated_latency` on its way to core, and
   whatever goes back to the minion waits it again, so a round trip takes
@@ -163,6 +165,63 @@ connects each connection that comes to the destination, from its own
 network), its destination this channel's address as core reaches it, and
 minion B built with A's address and the forward's port as its `base_url`.
 See the docs' [Tunnels](https://logoscore.github.io/logos-docs/contracts/minion-messages/tunnels/).
+
+## File distribution
+
+The channel distributes files (docs:
+[File Distribution](https://logoscore.github.io/logos-docs/contracts/file-distribution/)):
+an operator gives a file in an operation a distribution strategy that names
+this instance, and the channel serves the file at the strategy's path, on
+every address it is reached at, while core says the strategy serves.
+
+Each instance declares, at `module.register` under `distribution`, the
+params a strategy naming it takes:
+
+| Key | Num | Type | Notes |
+| --- | --- | --- | --- |
+| `path` | 1 | string, required | Where the file is served: from `/`, no query, fragment or whitespace, up to 1024 characters. Shown for the strategy (`summary`). |
+| `save_as` | 2 | string | The name a browser saves the download under (`Content-Disposition`); empty, the file's own name. No `/`, `\` or line break. |
+| `content_type` | 3 | string, `media_type` format | The download's `Content-Type`, default `application/octet-stream` (a browser saves any file); a type it can show (`application/pdf`, `text/plain; charset=utf-8`) may open in it instead. A media type with parameters, up to 255 characters; core's web app suggests common ones by type, name or extension. |
+
+Core tells the instance which strategies serve now (on, before their end,
+with downloads left), each by its id and params alone
+(`distribution.sync`, then `distribution.update`, on its `rpc_queue`), and
+the channel serves each one's path:
+
+- **A `GET` with no body** (no `Content-Length`, no chunked body, no
+  WebSocket handshake) **to the path, exactly** (case and trailing slash
+  included; the query is ignored) asks core for the file
+  (`distribution.fetch`). Core grants it while the strategy is active,
+  taking one download off, and the channel streams the file from core's
+  link: `200`, the strategy's `Content-Type` (`application/octet-stream`
+  when it names none: not the type core detected at upload), the file's
+  `Content-Length`,
+  `Content-Disposition: attachment` with the name, and `Cache-Control:
+  no-store` (every `GET` is a download core counts).
+- **Every GET is one download**, a resumed or repeated one too: the
+  channel serves no ranges and no `HEAD` (that would take a download
+  without the file).
+- **Any failure is the plain 404** every failure gets, before anything is
+  written: core refused (the strategy was used up, ended or turned off
+  since: core's update follows; core never says which), core could not be
+  reached, or the channel is drained.
+- **What core sends is checked** against the file's size and SHA-256 as it
+  streams; the last chunk is held back until the check passes, so a client
+  that was sent something else gets less than its `Content-Length` (the
+  connection closes) and never a complete wrong file.
+- **Every other request to that path is a minion's message**, as anywhere
+  else: a `POST`, a `GET` with a body (a minion's GET carries its message
+  in it), a WebSocket. Pick paths minions are not built to use.
+- Two strategies with one path: the channel asks core for them in their
+  ids' order, the next when core refuses one.
+- A strategy whose params no longer fit (no `path`: core still sends it)
+  is not served; the channel logs it at warn. One whose `content_type` is
+  not a media type is served as `application/octet-stream`, logged at warn
+  too.
+
+`distribution_strategies`, `downloads_total` and `downloads_failed_total`
+count them (Management, below); each file request is a [request
+log](#request-log) line.
 
 ## Registration with core
 
@@ -198,7 +257,7 @@ Properties (defaults are the env values the process started with):
 How the channel reaches core (`LOGOS_CORE_BASE_URL`, `CORE_SYNC_TIMEOUT`) is
 env-only and not manageable from core.
 
-Actions: `drain` (high risk: every request and WebSocket handshake gets a 404 until `resume`, open WebSockets are closed; shown in the `draining` status value, heartbeat health stays `healthy`),
+Actions: `drain` (high risk: every request, file downloads too, and WebSocket handshake gets a 404 until `resume`, open WebSockets are closed; shown in the `draining` status value, heartbeat health stays `healthy`),
 `resume`, `close_connections` (high risk: closes every WebSocket after its in-flight messages), and `check_core` (POSTs `{}` to the core sync URL and reports
 `reachable`, `status` and `latency_ms`; core's 400 counts as reachable).
 An action that would change nothing is not offered: `drain` while draining,
@@ -218,8 +277,11 @@ unreachable, non-200 or invalid reply, both transports),
 `rejected_by_core_total` (core 403: not registered), `too_large_total`
 (request bodies and WebSocket messages over `max_body_bytes`, both
 transports), `last_core_error`, `last_core_error_at`, `draining` (highlighted
-when `true`), and with `SIMULATE_LATENCY` `simulating_latency` (highlighted
-when `true`: a latency is set).
+when `true`), `distribution_strategies` (those core says the instance
+serves now), `downloads_total` (files sent whole) and
+`downloads_failed_total` (file requests that got a 404 or broke off; in
+`failed_total` too), and with `SIMULATE_LATENCY` `simulating_latency`
+(highlighted when `true`: a latency is set).
 
 ## Minion connection schema
 
@@ -286,6 +348,9 @@ Every request is logged once, when it ends:
 - core trouble (unreachable, another status, a bad reply, a 403): `warn`
   `request failed`
 - refused while drained: `debug` `request refused`
+- a [file](#file-distribution) sent: `debug` `file served`; core refused
+  its fetch: `info` `request failed` (`not_served`); core unreachable, or
+  what it sent was not the file: `warn` `request failed` (`core_error`)
 
 Fields: `request_id` (also sent to core as `X-Request-Id`), `remote_addr`,
 `client_ip`, `proto`, `host`, `method`, `path`, `query`, `content_length`,
@@ -293,10 +358,12 @@ Fields: `request_id` (also sent to core as `X-Request-Id`), `remote_addr`,
 nothing is redacted), `core_status` and `core_ms` (when core was called),
 `status`, `response_bytes`, `duration_ms`, `outcome` (`ok`, `draining`,
 `bad_request`, `too_large`, `refused`, `core_error`, `rejected_by_core`,
-`client_gone`; a WebSocket's line also `closed`, a handshake refused past
+`client_gone`, `not_served`; a WebSocket's line also `closed`, a handshake refused past
 `ws_max_connections` `too_many_connections`), `simulated_latency_ms` (the
 part of `duration_ms` a [simulated latency](#simulated-latency) took, when
-one is set), and `stage` / `err` on failure. The body is never logged.
+one is set), `strategy_id` and `file` (a file request's: the strategy asked
+for, and the file core granted; its `core_ms` is the fetch, which has no
+`core_status`), and `stage` / `err` on failure. The body is never logged.
 
 Logs (`log/slog`, JSON or text on stderr) can also be tailed live from the module's
 Logs tab in core: the channel declares the `logs` capability and streams
@@ -332,6 +399,7 @@ channel. This log says why:
 | `too_large` | | A body over `max_body_bytes`. |
 | `core_error` | | Core cannot be reached, or answered with another status: the minion keeps its session and tries again. |
 | `draining` | | The channel is drained. |
+| `not_served` | | Not a minion's: a [file](#file-distribution) request core refused (the strategy was used up, ended or turned off since). |
 
 On the dev stack: `docker logs logos-http-channel` and `docker logs
 logos-core-dev`.

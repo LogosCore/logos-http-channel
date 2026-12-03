@@ -1,6 +1,6 @@
 // Package management declares what core may manage on this channel (body
 // limit and log level; drain/resume/check_core actions, each available only
-// when it changes something; request counters; with SIMULATE_LATENCY, a
+// when it changes something; request and download counters; with SIMULATE_LATENCY, a
 // simulated latency for testing) and binds it to the client handler. How the
 // channel reaches core (sync URL, timeout) is env-only and deliberately not
 // manageable. Core drives it over the module's rpc_queue via
@@ -141,7 +141,7 @@ func manifest(cfg config.Config) protocol.ManagementManifest {
 		Actions: []protocol.ActionSpec{
 			{
 				Name: "drain", Label: "Drain", Risk: protocol.RiskHigh,
-				Description: "Stop serving clients: every request and WebSocket handshake gets a 404 until resumed, and open WebSockets are closed. Shown in the Draining status value.",
+				Description: "Stop serving clients: every request (file downloads too) and WebSocket handshake gets a 404 until resumed, and open WebSockets are closed. Shown in the Draining status value.",
 				Confirm:     "Clients will receive 404 for every request until the channel is resumed.",
 				AvailableWhen: []protocol.ActionCondition{
 					{Status: "draining", Op: protocol.OpEq, Value: false, Message: "Already draining"},
@@ -182,6 +182,12 @@ func manifest(cfg config.Config) protocol.ManagementManifest {
 				Description: "Requests and WebSocket messages over the max request body (both transports). Minions sending them fail until the limit is raised."},
 			{Key: "rejected_by_core_total", Type: protocol.FieldInt, Label: "Rejected by core",
 				Description: "Core answered 403: this instance was not registered."},
+			{Key: "distribution_strategies", Type: protocol.FieldInt, Label: "Distribution strategies",
+				Description: "The distribution strategies core says this instance serves now: each one's file is served at its path."},
+			{Key: "downloads_total", Type: protocol.FieldInt, Label: "Downloads",
+				Description: "Files of distribution strategies sent whole."},
+			{Key: "downloads_failed_total", Type: protocol.FieldInt, Label: "Downloads failed",
+				Description: "File requests that got a 404 (core refused the fetch: the strategy serves no more; core unreachable; draining) or broke off. Counted in HTTP failed too."},
 			{Key: "last_core_error", Type: protocol.FieldString, Label: "Last core error"},
 			{Key: "last_core_error_at", Type: protocol.FieldString, Label: "Last core error at"},
 			// Draining needs an operator's eye: clients get 404 for everything.
@@ -294,6 +300,10 @@ func status(h *httpserver.Handler) map[string]any {
 		"ws_messages_total":        st.WSMessagesTotal,
 		"ws_messages_failed_total": st.WSMessagesFailed,
 	}
+	fst := h.FilesStats()
+	out["distribution_strategies"] = fst.Strategies
+	out["downloads_total"] = fst.Downloads
+	out["downloads_failed_total"] = fst.Failed
 	if st.LastCoreError != "" {
 		out["last_core_error"] = st.LastCoreError
 		out["last_core_error_at"] = st.LastCoreErrorAt.Format(time.RFC3339)

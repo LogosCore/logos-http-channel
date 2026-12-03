@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/logoscore/logos-golang-channel-core/v3/pkg/channel"
+	chdistribution "github.com/logoscore/logos-golang-channel-core/v3/pkg/distribution"
 	"github.com/logoscore/logos-golang-module-core/pkg/coretls"
 	"github.com/logoscore/logos-golang-module-core/pkg/lifecycle"
 	"github.com/logoscore/logos-golang-module-core/pkg/logging"
@@ -22,6 +23,7 @@ import (
 	"github.com/logoscore/logos-golang-module-core/pkg/module"
 	"github.com/logoscore/logos-http-channel/v3/internal/config"
 	"github.com/logoscore/logos-http-channel/v3/internal/connection"
+	"github.com/logoscore/logos-http-channel/v3/internal/distribution"
 	"github.com/logoscore/logos-http-channel/v3/internal/management"
 	httpserver "github.com/logoscore/logos-http-channel/v3/internal/transport/http/httpserver"
 )
@@ -77,7 +79,23 @@ func main() {
 		opts = append(opts, httpserver.WithSimulatedLatency())
 		slog.Warn("SIMULATE_LATENCY is set: core can slow every message the channel carries (simulated_latency, 0s until set)")
 	}
-	handler := httpserver.NewHandler(cfg.ChannelID, httpserver.CoreConfig{
+	// File distribution: core tells the instance which strategies it serves
+	// (distribution.sync and .update, served on its rpc_queue), and the
+	// handler serves each one's file at its path (files.go). The handler is
+	// made below; the distributor tells it every change.
+	var handler *httpserver.Handler
+	var files *chdistribution.Distributor
+	files, err = chdistribution.New(distribution.Schema(), chdistribution.Options{
+		CoreURL: cfg.CoreBaseURL,
+		OnChange: func(chdistribution.Change) {
+			handler.SetStrategies(files.Strategies())
+		},
+	})
+	if err != nil {
+		log.Fatalf("distribution: %v", err)
+	}
+	opts = append(opts, httpserver.WithFiles(files))
+	handler = httpserver.NewHandler(cfg.ChannelID, httpserver.CoreConfig{
 		BaseURL:     cfg.CoreBaseURL,
 		SyncTimeout: cfg.CoreSyncTimeout,
 	}, httpserver.RuntimeConfig{
@@ -124,12 +142,13 @@ func main() {
 					ModuleName:  "http",
 					Instance:    cfg.ChannelID,
 					Version:     version,
-					Description: "HTTP transport: relays minion messages to core over plain requests and WebSocket",
+					Description: "HTTP transport: relays minion messages to core over plain requests and WebSocket, and serves distributed files at their paths",
 					Icon:        icon,
 					IconLight:   iconLight,
 				},
 			},
-			Connection: &connSchema,
+			Connection:   &connSchema,
+			Distribution: files,
 		}
 		// The live log tail is served on the management queue.
 		if mgmtSrv != nil {

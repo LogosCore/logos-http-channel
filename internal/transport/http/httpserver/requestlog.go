@@ -21,6 +21,8 @@ const (
 	outcomeRejectedByCore = "rejected_by_core" // core answered 403: not registered
 	outcomeRefused        = "refused"          // core refused the message: 422 (does not open) or 409 (a replay)
 	outcomeClientGone     = "client_gone"      // the client left while core was answering
+	// A file a distribution strategy serves (files.go).
+	outcomeNotServed = "not_served" // core refused the fetch: the strategy serves no more
 	// WebSocket only.
 	outcomeTooManyConnections = "too_many_connections" // ws_max_connections reached
 	outcomeClosed             = "closed"               // the connection ended without a failure
@@ -44,6 +46,9 @@ type requestLog struct {
 	// lagged is the simulated latency the request waited (latency.go), part
 	// of its duration.
 	lagged time.Duration
+	// strategy and file are a file request's: the strategy asked for, and
+	// the file core granted (files.go).
+	strategy, file string
 }
 
 func (l *requestLog) fail(level slog.Level, outcome, stage string, err error) {
@@ -59,7 +64,11 @@ func (l *requestLog) log(r *http.Request, w *countingWriter) {
 	}
 	attrs := append([]slog.Attr{slog.String("request_id", l.id)}, clientAttrs(r)...)
 	attrs = append(attrs, slog.Int64("body_bytes", l.bodyBytes))
-	if l.coreTime > 0 {
+	switch {
+	case l.coreTime > 0 && l.strategy != "":
+		// A file's fetch is a call over the broker: no HTTP status.
+		attrs = append(attrs, slog.Float64("core_ms", ms(l.coreTime)))
+	case l.coreTime > 0:
 		attrs = append(attrs, slog.Int("core_status", l.coreStatus), slog.Float64("core_ms", ms(l.coreTime)))
 	}
 	attrs = append(attrs,
@@ -70,6 +79,12 @@ func (l *requestLog) log(r *http.Request, w *countingWriter) {
 	)
 	if l.lagged > 0 {
 		attrs = append(attrs, slog.Float64("simulated_latency_ms", ms(l.lagged)))
+	}
+	if l.strategy != "" {
+		attrs = append(attrs, slog.String("strategy_id", l.strategy))
+	}
+	if l.file != "" {
+		attrs = append(attrs, slog.String("file", l.file))
 	}
 	if l.stage != "" {
 		attrs = append(attrs, slog.String("stage", l.stage))

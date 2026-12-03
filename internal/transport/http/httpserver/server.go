@@ -92,6 +92,9 @@ type Handler struct {
 	lastCoreErr                                                 atomic.Pointer[coreError]
 
 	ws wsState
+	// files serves distribution strategies' files (files.go), when the
+	// handler was built WithFiles.
+	files filesState
 }
 
 // NewHandler returns a handler forwarding to {core.BaseURL}/api/channel/sync.
@@ -128,8 +131,9 @@ func SyncURL(baseURL string) string {
 }
 
 // New returns the client-facing server for h. Every request, whatever its
-// method or path, is treated as a minion message; any failure answers with a
-// plain 404.
+// method or path, is treated as a minion message, but a GET with no body to
+// a path a distribution strategy serves (files.go); any failure answers with
+// a plain 404.
 func New(addr string, h *Handler) *http.Server {
 	// ReadHeaderTimeout keeps slow-header clients from holding connections;
 	// it closes the connection without a response, so the 404 rule holds.
@@ -201,6 +205,12 @@ func (h *Handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	// carries the same messages as frames (websocket.go).
 	if isWebSocketUpgrade(r) {
 		h.serveWebSocket(rw, r)
+		return
+	}
+	// A GET with no body to a path a distribution strategy serves asks for
+	// its file (files.go).
+	if served := h.fileAt(r); served != nil {
+		h.serveFile(rw, r, served)
 		return
 	}
 

@@ -5,6 +5,23 @@ From v3.7.3 on, releases that only take new tags of `logos-golang-protocol`,
 v3.7.17 bar v3.7.15, v3.8.2 to v3.8.25 bar v3.8.5 and v3.8.7, v3.9.2, v3.10.2, v3.14.1) are not
 listed: their tags say which.
 
+## v3.16.0
+
+- **File distribution.** The channel declares the params of the
+  distribution strategies that name it (`distribution`: `path`, required,
+  `save_as`, and `content_type`, default `application/octet-stream`, in the
+  protocol's `media_type` format, so core's web app suggests types as it is
+  typed), holds those core says it serves (`distribution.sync`,
+  `distribution.update`), and serves each one's file at its path: a `GET`
+  with no body there asks core for it (`distribution.fetch`, one download
+  taken) and streams it from core's link, checked against the file's size
+  and SHA-256 (the last chunk held back until it is). Any failure is the
+  plain 404, a refusal included. Every other request to that path is a
+  minion's message, as before. New status values: `distribution_strategies`,
+  `downloads_total`, `downloads_failed_total`. It takes
+  `logos-golang-channel-core` v3.10.0 and the protocol v0.72.0 (the
+  `media_type` format).
+
 ## v3.15.0
 
 - **What tells its connections apart.** Each kind's schema names `mode`
