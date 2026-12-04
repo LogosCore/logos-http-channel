@@ -181,6 +181,7 @@ params a strategy naming it takes:
 | --- | --- | --- | --- |
 | `path` | 1 | string, required | Where the file is served: from `/`, no query, fragment or whitespace, up to 1024 characters. Shown for the strategy (`summary`). The download goes with no name: a client saves it under the path's last part (`/updates/setup.exe`: `setup.exe`), so end the path with the name it should have. |
 | `content_type` | 3 | string, `media_type` format | The download's `Content-Type`, default `application/octet-stream` (a browser saves any file); a type it can show (`application/pdf`, `text/plain; charset=utf-8`) may open in it instead. A media type with parameters, up to 255 characters; core's web app suggests common ones by type, name or extension. |
+| `headers` | 4 | string_map | Headers the download goes with, by name, one value each (several, comma-separated): up to 32, a name an HTTP token, a value up to 1024 characters with no control character but tab. The channel's own are not taken: `Content-Type` (`content_type` sets it), `Content-Length`, `Content-Encoding`, `Cache-Control` (`no-store` stays: every `GET` is a download core counts) and the hop-by-hop ones (`Connection`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`); a strategy that has one, or a header whose params no longer fit, is served without it, logged. |
 
 Core tells the instance which strategies serve now (on, before their end,
 with downloads left), each by its id and params alone
@@ -195,7 +196,8 @@ the channel serves each one's path:
   link: `200`, the strategy's `Content-Type` (`application/octet-stream`
   when it names none: not the type core detected at upload), the file's
   `Content-Length` and `Cache-Control: no-store` (every `GET` is a download
-  core counts); no `Content-Disposition`, so a client names the file after
+  core counts), then the strategy's `headers`; no `Content-Disposition`
+  unless `headers` sets one, so a client names the file after
   the path, and a browser shows a type it can (a PDF, an image) rather than
   saving it. Number 2 (`save_as`, once the download's name) is retired.
 - **Who it is for** goes with each fetch, and core records it with its

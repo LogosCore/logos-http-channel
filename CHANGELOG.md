@@ -14,6 +14,13 @@ listed: their tags say which.
   and a browser shows a type it can (a PDF, an image) rather than saving
   it. A strategy that still has a `save_as` is served as before, the param
   ignored; core shows it as a param the channel no longer declares.
+- **Response headers.** A new distribution param, `headers` (number 4, a
+  `string_map`): headers a strategy's downloads go with, by name, one value
+  each, up to 32 (a name an HTTP token, a value up to 1024 characters with
+  no control character but tab, so core refuses a line break). The
+  channel's own stay as they are: `Content-Type` (the `content_type`
+  param), `Content-Length`, `Content-Encoding`, `Cache-Control: no-store`
+  and the hop-by-hop headers are left out, logged.
 
 ## v3.16.0
 

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -117,6 +118,12 @@ func saveAs(s protocol.DistributionStrategy, name string) protocol.DistributionS
 	return s
 }
 
+// withHeaders is strategy s with headers h.
+func withHeaders(s protocol.DistributionStrategy, h map[string]any) protocol.DistributionStrategy {
+	s.Params["headers"] = h
+	return s
+}
+
 // typed is strategy s with content_type ct.
 func typed(s protocol.DistributionStrategy, ct string) protocol.DistributionStrategy {
 	s.Params["content_type"] = ct
@@ -155,7 +162,18 @@ func TestFileServed(t *testing.T) {
 	files.grant(stratB, "agent.zip", []byte("zip"))
 	h.SetStrategies([]protocol.DistributionStrategy{
 		strategy(stratA, "/updates/setup.exe"),
-		saveAs(typed(strategy(stratB, "/tools/agent"), "Application/ZIP"), "Agent.zip"),
+		withHeaders(saveAs(typed(strategy(stratB, "/tools/agent"), "Application/ZIP"), "Agent.zip"), map[string]any{
+			"access-control-allow-origin": "*",
+			"X-Build":                     "7",
+			// The channel's own, and what is no header: left out.
+			"Content-Type":      "text/html",
+			"cache-control":     "max-age=3600",
+			"Content-Length":    "1",
+			"Transfer-Encoding": "chunked",
+			"Content-Encoding":  "gzip",
+			"Bad Name":          "x",
+			"X-Evil":            "1\r\nSet-Cookie: a=b",
+		}),
 	})
 
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/updates/setup.exe?v=2", nil)
@@ -195,6 +213,24 @@ func TestFileServed(t *testing.T) {
 	}
 	if ct := resp.Header.Get("Content-Type"); ct != "application/zip" {
 		t.Fatalf("content type %q", ct)
+	}
+	// Its headers, the channel's own kept.
+	for k, want := range map[string]string{
+		"Access-Control-Allow-Origin": "*",
+		"X-Build":                     "7",
+		"Cache-Control":               "no-store",
+		"Content-Length":              "3",
+		"Content-Encoding":            "",
+		"Transfer-Encoding":           "",
+		"X-Evil":                      "",
+		"Set-Cookie":                  "",
+	} {
+		if got := resp.Header.Get(k); got != want {
+			t.Errorf("%s: %q, want %q", k, got, want)
+		}
+	}
+	if resp.TransferEncoding != nil {
+		t.Errorf("transfer encoding %v", resp.TransferEncoding)
 	}
 
 	if got := files.askedFor(); len(got) != 2 || got[0] != stratA || got[1] != stratB {
@@ -569,5 +605,26 @@ func TestRecipientKeepsTheRequestsFields(t *testing.T) {
 	headers := to.Details["headers"].(map[string]any)
 	if len(headers) != protocol.MaxLogAttrs-len(clientAttrs(r)) || headers["x-h000"] != "v" {
 		t.Fatalf("%d headers kept", len(headers))
+	}
+}
+
+// A strategy's headers as served: by canonical name, the channel's own and
+// what is no header left out.
+func TestResponseHeaders(t *testing.T) {
+	got := responseHeaders(withHeaders(strategy(stratA, "/x"), map[string]any{
+		"x-build":        "7",
+		"ETag":           `"v1"`,
+		"Content-Type":   "text/html",
+		"Bad Name":       "x",
+		"X-Bad:":         "x",
+		"X-Evil":         "1\nb",
+		"X-Not-A-String": 3,
+	}))
+	want := http.Header{"X-Build": {"7"}, "Etag": {`"v1"`}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("headers %v, want %v", got, want)
+	}
+	if got := responseHeaders(strategy(stratA, "/x")); got != nil {
+		t.Fatalf("none: %v", got)
 	}
 }

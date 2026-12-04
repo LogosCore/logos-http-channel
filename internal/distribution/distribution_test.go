@@ -1,6 +1,8 @@
 package distribution
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	protocol "github.com/logoscore/logos-golang-protocol/protocol"
@@ -25,7 +27,7 @@ func TestFieldNumbers(t *testing.T) {
 			t.Errorf("%s: num %d is retired", f.Key, f.Num)
 		}
 	}
-	want := map[string]int{ParamPath: 1, ParamContentType: 3}
+	want := map[string]int{ParamPath: 1, ParamContentType: 3, ParamHeaders: 4}
 	got := map[string]int{}
 	for _, f := range Schema().Fields {
 		got[f.Key] = f.Num
@@ -80,6 +82,32 @@ func TestParams(t *testing.T) {
 		if p := protocol.ValidateDistributionParams(s, map[string]any{ParamPath: "/x", ParamContentType: bad}); p[ParamContentType] == "" {
 			t.Errorf("content_type %q accepted", bad)
 		}
+	}
+	headers := func(h map[string]any) map[string]string {
+		return protocol.ValidateDistributionParams(s, map[string]any{ParamPath: "/x", ParamHeaders: h})
+	}
+	if p := headers(map[string]any{"Access-Control-Allow-Origin": "*", "x-tag": "a, b", "ETag": `"v1"`, "X-Tab": "a\tb", "X-Empty": ""}); p != nil {
+		t.Errorf("headers refused: %v", p)
+	}
+	for name, h := range map[string]map[string]any{
+		"a name with a space": {"X Bad": "1"},
+		"a name with a colon": {"X-Bad:": "1"},
+		"a value with CR LF":  {"X-Evil": "1\r\nSet-Cookie: a=b"},
+		"a value with LF":     {"X-Evil": "1\nb"},
+		"a value with NUL":    {"X-Evil": "1\x00"},
+		"a value too long":    {"X-Long": strings.Repeat("a", 1025)},
+		"a value no string":   {"X-Num": 1},
+	} {
+		if p := headers(h); p[ParamHeaders] == "" {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	many := map[string]any{}
+	for i := range MaxHeaders + 1 {
+		many[fmt.Sprintf("X-H%d", i)] = "1"
+	}
+	if p := headers(many); p[ParamHeaders] == "" {
+		t.Errorf("%d headers accepted", len(many))
 	}
 	if p := protocol.ValidateDistributionParams(s, map[string]any{}); p[ParamPath] == "" {
 		t.Error("no path accepted")

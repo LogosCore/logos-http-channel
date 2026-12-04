@@ -8,6 +8,7 @@ import (
 	"maps"
 	"mime"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +20,8 @@ import (
 	"github.com/logoscore/logos-golang-module-core/pkg/logging"
 	"github.com/logoscore/logos-golang-module-core/pkg/logstream"
 	protocol "github.com/logoscore/logos-golang-protocol/protocol"
+
+	declared "github.com/logoscore/logos-http-channel/v3/internal/distribution"
 )
 
 // File distribution (docs: contracts/file-distribution): the channel serves
@@ -35,6 +38,25 @@ import (
 const (
 	paramPath        = "path"
 	paramContentType = "content_type"
+	paramHeaders     = "headers"
+)
+
+// ownHeaders are the headers a strategy's headers do not set: those the
+// channel sets itself (its Content-Type is the strategy's content_type, and
+// Cache-Control keeps a cache from answering a download core counts), those
+// that frame the body or say how it is coded, and the hop-by-hop ones.
+var ownHeaders = map[string]bool{
+	"Content-Type": true, "Content-Length": true, "Content-Encoding": true, "Cache-Control": true,
+	"Connection": true, "Keep-Alive": true, "Proxy-Connection": true, "Te": true, "Trailer": true,
+	"Transfer-Encoding": true, "Upgrade": true,
+}
+
+// headerName and headerValue are what a header's name and value may be
+// (internal/distribution declares the same): core checks a strategy's
+// headers, but still sends one whose params no longer fit.
+var (
+	headerName  = regexp.MustCompile(declared.HeaderNamePattern)
+	headerValue = regexp.MustCompile(declared.HeaderValuePattern)
 )
 
 // defaultContentType is a download's Content-Type when its strategy names
@@ -62,6 +84,8 @@ func WithFiles(f Files) Option {
 type servedFile struct {
 	id          string
 	contentType string
+	// headers are its response headers, by canonical name.
+	headers http.Header
 }
 
 // filesState is the handler's file distribution: the strategies it serves,
@@ -93,7 +117,7 @@ func (h *Handler) SetStrategies(strategies []protocol.DistributionStrategy) {
 			slog.Warn("distribution: a strategy with no path is not served", "strategy_id", s.StrategyID, "path", s.Params[paramPath])
 			continue
 		}
-		next[path] = append(next[path], servedFile{id: s.StrategyID, contentType: contentType(s)})
+		next[path] = append(next[path], servedFile{id: s.StrategyID, contentType: contentType(s), headers: responseHeaders(s)})
 	}
 	for _, list := range next {
 		// Asked for in this order when several serve one path.
@@ -105,9 +129,14 @@ func (h *Handler) SetStrategies(strategies []protocol.DistributionStrategy) {
 	}
 	fs.held.Store(int64(len(strategies)))
 	fs.byPath.Store(&next)
-	if !maps.EqualFunc(prev, next, slices.Equal) {
+	if !maps.EqualFunc(prev, next, func(a, b []servedFile) bool { return slices.EqualFunc(a, b, sameServed) }) {
 		slog.Info("distribution: serving files", "strategies", len(strategies), "paths", slices.Sorted(maps.Keys(next)))
 	}
+}
+
+// sameServed is whether a and b are served alike.
+func sameServed(a, b servedFile) bool {
+	return a.id == b.id && a.contentType == b.contentType && maps.EqualFunc(a.headers, b.headers, slices.Equal)
 }
 
 // fileAt is what r asks for when it asks for a file: a GET with no body to a
@@ -196,6 +225,9 @@ func (h *Handler) serveFile(rw http.ResponseWriter, r *http.Request, served []se
 	defer func() { _ = body.Close() }()
 
 	hd := w.Header()
+	for k, v := range granted.headers {
+		hd[k] = v
+	}
 	hd.Set("Content-Type", granted.contentType)
 	hd.Set("Content-Length", strconv.FormatInt(grant.File.Size, 10))
 	// Every GET is a download core counts: no cache may answer one for it.
@@ -248,6 +280,32 @@ func contentType(s protocol.DistributionStrategy) string {
 	slog.Warn("distribution: a strategy's content_type is not a media type; served as "+defaultContentType,
 		"strategy_id", s.StrategyID, "content_type", v)
 	return defaultContentType
+}
+
+// responseHeaders are the headers strategy s's downloads go with: its
+// headers, by canonical name, but the channel's own (ownHeaders) and any
+// whose name or value is no header's (core still sends params that no
+// longer fit): those are logged and left out.
+func responseHeaders(s protocol.DistributionStrategy) http.Header {
+	params, _ := s.Params[paramHeaders].(map[string]any)
+	if len(params) == 0 {
+		return nil
+	}
+	out := http.Header{}
+	var skipped []string
+	for _, k := range slices.Sorted(maps.Keys(params)) {
+		v, ok := params[k].(string)
+		name := http.CanonicalHeaderKey(k)
+		if !ok || !headerName.MatchString(k) || !headerValue.MatchString(v) || ownHeaders[name] {
+			skipped = append(skipped, k)
+			continue
+		}
+		out[name] = []string{v}
+	}
+	if len(skipped) > 0 {
+		slog.Warn("distribution: response headers the channel does not take, left out", "strategy_id", s.StrategyID, "headers", skipped)
+	}
+	return out
 }
 
 // writeError is the client's side of a copy failing.

@@ -16,7 +16,18 @@ import (
 const (
 	ParamPath        = "path"
 	ParamContentType = "content_type"
+	ParamHeaders     = "headers"
 )
+
+// MaxHeaders is the most response headers a strategy sets.
+const MaxHeaders = 32
+
+// HeaderNamePattern is a header's name: an HTTP token (RFC 9110, 5.1).
+const HeaderNamePattern = "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+
+// HeaderValuePattern is a header's value: no control character but tab, so
+// no CR or LF (a value never ends its header to start another).
+const HeaderValuePattern = `^[^\x00-\x08\x0a-\x1f\x7f]*$`
 
 // DefaultContentType is the Content-Type a download goes with unless its
 // strategy names another: any file, saved rather than shown.
@@ -50,6 +61,11 @@ func Schema() protocol.DistributionSchema {
 				Format:  protocol.FormatMediaType,
 				Default: DefaultContentType, Pattern: contentTypePattern, MaxLength: 255,
 				Description: "The download's Content-Type. application/octet-stream (the default) has a browser save the file; a type it can show (application/pdf, image/png, text/plain) opens in it.",
+			},
+			{
+				Key: ParamHeaders, Num: 4, Type: protocol.FieldStringMap, Label: "Response headers", Order: 3,
+				KeyPattern: HeaderNamePattern, Pattern: HeaderValuePattern, MaxLength: 1024, MaxItems: MaxHeaders,
+				Description: "Headers the download goes with, by name, one value each (several, comma-separated). The channel's own stay as they are: Content-Type (set above), Content-Length, Content-Encoding, Cache-Control and the hop-by-hop ones (Connection, Transfer-Encoding and the like) are not taken.",
 			},
 		},
 		Summary: []string{ParamPath},
