@@ -17,10 +17,13 @@ listed: their tags say which.
   taken) and streams it from core's link, checked against the file's size
   and SHA-256 (the last chunk held back until it is). Any failure is the
   plain 404, a refusal included. Every other request to that path is a
-  minion's message, as before. New status values: `distribution_strategies`,
+  minion's message, as before. Each fetch says who the file is for (the
+  client's IP address; the fields of the request's log line, headers
+  nested), which core records with its outcome. New status values: `distribution_strategies`,
   `downloads_total`, `downloads_failed_total`. It takes
-  `logos-golang-channel-core` v3.10.0 and the protocol v0.72.0 (the
-  `media_type` format).
+  `logos-golang-channel-core` v3.11.0, `logos-golang-module-core` v0.4.0
+  (`logstream.Attrs`) and the protocol v0.72.0 (the `media_type` format,
+  the fetch's recipient).
 
 ## v3.15.0
 

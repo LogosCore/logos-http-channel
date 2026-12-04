@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/logoscore/logos-golang-channel-core/v3/pkg/distribution"
+	"github.com/logoscore/logos-golang-module-core/pkg/logging"
+	"github.com/logoscore/logos-golang-module-core/pkg/logstream"
 	protocol "github.com/logoscore/logos-golang-protocol/protocol"
 )
 
@@ -43,9 +45,9 @@ const defaultContentType = "application/octet-stream"
 // Files is file distribution as the handler uses it: channel-core's
 // distribution.Distributor.
 type Files interface {
-	// Ask asks core for strategy id's file: a grant (one download taken), or
-	// a *distribution.Refusal.
-	Ask(ctx context.Context, id string) (protocol.DistributionFetchReply, error)
+	// Ask asks core for strategy id's file for to (core records it with the
+	// fetch): a grant (one download taken), or a *distribution.Refusal.
+	Ask(ctx context.Context, id string, to protocol.DistributionRecipient) (protocol.DistributionFetchReply, error)
 	// Open downloads a grant's file; the body fails at its end when what
 	// came is not the file.
 	Open(ctx context.Context, grant protocol.DistributionFetchReply) (io.ReadCloser, error)
@@ -151,11 +153,12 @@ func (h *Handler) serveFile(rw http.ResponseWriter, r *http.Request, served []se
 	var grant protocol.DistributionFetchReply
 	var granted servedFile
 	var err error
+	to := recipient(r)
 	ctx, cancel := context.WithTimeout(r.Context(), h.syncTimeout)
 	coreStart := time.Now()
 	for _, s := range served {
 		rl.strategy, granted = s.id, s
-		grant, err = fs.src.Ask(ctx, s.id)
+		grant, err = fs.src.Ask(ctx, s.id, to)
 		var refusal *distribution.Refusal
 		if !errors.As(err, &refusal) || refusal.Code != protocol.CodeNotFound {
 			break
@@ -219,6 +222,17 @@ func (h *Handler) serveFile(rw http.ResponseWriter, r *http.Request, served []se
 	}
 	h.succeeded.Add(1)
 	fs.downloads.Add(1)
+}
+
+// recipient is who a file request is for, as core records it with the
+// fetch: the client's address (peerAddress, the leftmost X-Forwarded-For
+// address first), and as details the fields the request's log line has,
+// built as the live log tail builds them (clientAttrs, then the headers
+// group last, so many headers cannot push the request's fields out of the
+// budget).
+func recipient(r *http.Request) protocol.DistributionRecipient {
+	return protocol.DistributionRecipient{Address: peerAddress(r),
+		Details: logstream.Attrs(append(clientAttrs(r), logging.Headers(r.Header))...)}
 }
 
 // contentType is the Content-Type strategy s's downloads go with: its

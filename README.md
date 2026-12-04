@@ -198,6 +198,15 @@ the channel serves each one's path:
   `Content-Length`,
   `Content-Disposition: attachment` with the name, and `Cache-Control:
   no-store` (every `GET` is a download core counts).
+- **Who it is for** goes with each fetch, and core records it with its
+  outcome (granted, or refused and why) on the file's group page: the
+  client's IP address (the leftmost `X-Forwarded-For` address, else
+  `X-Real-IP`, else the peer, as the request log's `peer_address`), and
+  as details the fields of the request's [log line](#request-log):
+  `remote_addr`, `client_ip`, `proto`, `host`, `method`, `path`, `query`,
+  `content_length`, and `headers` (each by its lowercased name, values
+  joined by `, `; those that sort first, as many as fit the protocol's 128
+  values). Core's group page shows them as the Logs tab shows the line.
 - **Every GET is one download**, a resumed or repeated one too: the
   channel serves no ranges and no `HEAD` (that would take a download
   without the file).

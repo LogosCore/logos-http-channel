@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +36,8 @@ type fakeFiles struct {
 	grants map[string]protocol.DistributionFetchReply
 	err    error
 	asked  []string
+	// to is who each ask was for, in order.
+	to []protocol.DistributionRecipient
 	// content is what the link serves for each file name; corrupt flips a
 	// byte of it.
 	content map[string][]byte
@@ -82,10 +85,11 @@ func (f *fakeFiles) grant(id, name string, content []byte) {
 	}
 }
 
-func (f *fakeFiles) Ask(_ context.Context, id string) (protocol.DistributionFetchReply, error) {
+func (f *fakeFiles) Ask(_ context.Context, id string, to protocol.DistributionRecipient) (protocol.DistributionFetchReply, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, id)
+	f.to = append(f.to, to)
 	if f.err != nil {
 		return protocol.DistributionFetchReply{}, f.err
 	}
@@ -151,7 +155,15 @@ func TestFileServed(t *testing.T) {
 		typed(strategy(stratB, "/tools/agent", "Agent Ünïcode.zip"), "Application/ZIP"),
 	})
 
-	resp := get(t, srv.URL+"/updates/setup.exe?v=2")
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/updates/setup.exe?v=2", nil)
+	req.Header.Set("User-Agent", "agent/1.0")
+	req.Header.Add("Accept-Language", "en")
+	req.Header.Add("Accept-Language", "uk")
+	req.Header.Set("X-Forwarded-For", "203.0.113.7, 10.0.0.1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
 	body, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	if err != nil || resp.StatusCode != http.StatusOK || !bytes.Equal(body, content) {
@@ -183,6 +195,20 @@ func TestFileServed(t *testing.T) {
 
 	if got := files.askedFor(); len(got) != 2 || got[0] != stratA || got[1] != stratB {
 		t.Fatalf("asked for %v", got)
+	}
+	// Who it was for: the client's address, and the fields of the request's
+	// log line, the headers nested.
+	to := files.to[0]
+	d := to.Details
+	headers, _ := d["headers"].(map[string]any)
+	if to.Address != "203.0.113.7" || d["method"] != "GET" || d["path"] != "/updates/setup.exe" || d["query"] != "v=2" || d["proto"] != "HTTP/1.1" ||
+		d["host"] != strings.TrimPrefix(srv.URL, "http://") || !strings.HasPrefix(d["remote_addr"].(string), "127.0.0.1:") ||
+		d["client_ip"] != "203.0.113.7" || headers["user-agent"] != "agent/1.0" || headers["accept-language"] != "en, uk" ||
+		headers["x-forwarded-for"] != "203.0.113.7, 10.0.0.1" {
+		t.Fatalf("recipient: %+v", to)
+	}
+	if err := to.Validate(); err != nil {
+		t.Fatalf("a recipient the protocol refuses: %v", err)
 	}
 	st, fst := h.Stats(), h.FilesStats()
 	if st.RequestsTotal != 2 || st.SucceededTotal != 2 || fst.Downloads != 2 || fst.Failed != 0 || fst.Strategies != 2 {
@@ -519,3 +545,25 @@ func TestCopyHeld(t *testing.T) {
 type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+// A request with more headers than a recipient holds: the request's own
+// fields all kept, the headers that sort first after them.
+func TestRecipientKeepsTheRequestsFields(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/x", nil)
+	for i := range protocol.MaxLogAttrs + 10 {
+		r.Header.Set(fmt.Sprintf("X-H%03d", i), "v")
+	}
+	to := recipient(r)
+	if err := to.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range clientAttrs(r) {
+		if _, ok := to.Details[a.Key]; !ok {
+			t.Errorf("%s dropped", a.Key)
+		}
+	}
+	headers := to.Details["headers"].(map[string]any)
+	if len(headers) != protocol.MaxLogAttrs-len(clientAttrs(r)) || headers["x-h000"] != "v" {
+		t.Fatalf("%d headers kept", len(headers))
+	}
+}
