@@ -16,9 +16,16 @@ func TestSchemaIsValid(t *testing.T) {
 	}
 }
 
-// A number stays its field's.
+// A number stays its field's, and a retired one is given to none.
 func TestFieldNumbers(t *testing.T) {
-	want := map[string]int{ParamPath: 1, ParamSaveAs: 2, ParamContentType: 3}
+	// 2 was save_as.
+	retired := map[int]bool{2: true}
+	for _, f := range Schema().Fields {
+		if retired[f.Num] {
+			t.Errorf("%s: num %d is retired", f.Key, f.Num)
+		}
+	}
+	want := map[string]int{ParamPath: 1, ParamContentType: 3}
 	got := map[string]int{}
 	for _, f := range Schema().Fields {
 		got[f.Key] = f.Num
@@ -50,8 +57,7 @@ func TestParams(t *testing.T) {
 	for _, good := range []map[string]any{
 		{ParamPath: "/updates/setup.exe"},
 		{ParamPath: "/"},
-		{ParamPath: "/tools/../c%20d", ParamSaveAs: ""},
-		{ParamPath: "/x", ParamSaveAs: "Setup (1).exe"},
+		{ParamPath: "/tools/../c%20d"},
 		{ParamPath: "/x", ParamContentType: "application/pdf"},
 		{ParamPath: "/x", ParamContentType: "application/vnd.microsoft.portable-executable"},
 		{ParamPath: "/x", ParamContentType: "image/svg+xml"},
@@ -62,23 +68,12 @@ func TestParams(t *testing.T) {
 			t.Errorf("%v refused: %v", good, p)
 		}
 	}
-	for key, v := range map[string]any{
-		ParamPath:   "updates/setup.exe",
-		ParamSaveAs: "../setup.exe",
-	} {
-		params := map[string]any{ParamPath: "/x", key: v}
-		if p := protocol.ValidateDistributionParams(s, params); p[key] == "" {
-			t.Errorf("%s = %q accepted", key, v)
-		}
+	if p := protocol.ValidateDistributionParams(s, map[string]any{ParamPath: "/x", "save_as": "a.exe"}); p["save_as"] == "" {
+		t.Error("save_as, no longer a param, accepted")
 	}
-	for _, bad := range []string{"/x?y=1", "/x#y", "/a b", "/x\n"} {
+	for _, bad := range []string{"updates/setup.exe", "/x?y=1", "/x#y", "/a b", "/x\n"} {
 		if p := protocol.ValidateDistributionParams(s, map[string]any{ParamPath: bad}); p[ParamPath] == "" {
 			t.Errorf("path %q accepted", bad)
-		}
-	}
-	for _, bad := range []string{`a\b`, "a\r\nb"} {
-		if p := protocol.ValidateDistributionParams(s, map[string]any{ParamPath: "/x", ParamSaveAs: bad}); p[ParamSaveAs] == "" {
-			t.Errorf("save_as %q accepted", bad)
 		}
 	}
 	for _, bad := range []string{"pdf", "application/", "/pdf", "text/plain; charset", "text/plain\r\nX-Evil: 1", "text /plain", "a/b/c"} {

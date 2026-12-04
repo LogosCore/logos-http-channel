@@ -106,12 +106,15 @@ func (f *fakeFiles) askedFor() []string {
 	return append([]string(nil), f.asked...)
 }
 
-func strategy(id, path, saveAs string) protocol.DistributionStrategy {
-	params := map[string]any{"path": path}
-	if saveAs != "" {
-		params["save_as"] = saveAs
-	}
-	return protocol.DistributionStrategy{StrategyID: id, Params: params}
+func strategy(id, path string) protocol.DistributionStrategy {
+	return protocol.DistributionStrategy{StrategyID: id, Params: map[string]any{"path": path}}
+}
+
+// saveAs is strategy s with a save_as, as a strategy kept from before the
+// channel took it back has.
+func saveAs(s protocol.DistributionStrategy, name string) protocol.DistributionStrategy {
+	s.Params["save_as"] = name
+	return s
 }
 
 // typed is strategy s with content_type ct.
@@ -151,8 +154,8 @@ func TestFileServed(t *testing.T) {
 	files.grant(stratA, "setup.exe", content)
 	files.grant(stratB, "agent.zip", []byte("zip"))
 	h.SetStrategies([]protocol.DistributionStrategy{
-		strategy(stratA, "/updates/setup.exe", ""),
-		typed(strategy(stratB, "/tools/agent", "Agent Ünïcode.zip"), "Application/ZIP"),
+		strategy(stratA, "/updates/setup.exe"),
+		saveAs(typed(strategy(stratB, "/tools/agent"), "Application/ZIP"), "Agent.zip"),
 	})
 
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/updates/setup.exe?v=2", nil)
@@ -171,22 +174,23 @@ func TestFileServed(t *testing.T) {
 	}
 	for k, want := range map[string]string{
 		// None named: application/octet-stream, whatever core says the file is.
-		"Content-Type":        "application/octet-stream",
-		"Content-Length":      "160000",
-		"Content-Disposition": "attachment; filename=setup.exe",
-		"Cache-Control":       "no-store",
+		"Content-Type":   "application/octet-stream",
+		"Content-Length": "160000",
+		"Cache-Control":  "no-store",
+		// No name: a client names the download after the path.
+		"Content-Disposition": "",
 	} {
 		if got := resp.Header.Get(k); got != want {
 			t.Errorf("%s: %q, want %q", k, got, want)
 		}
 	}
 
-	// save_as names the download, encoded when it is not ASCII; content_type
-	// types it, as mime writes it.
+	// content_type types it, as mime writes it; a save_as core still sends
+	// (a strategy kept from before) names nothing.
 	resp = get(t, srv.URL+"/tools/agent")
 	body, _ = io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	if string(body) != "zip" || resp.Header.Get("Content-Disposition") != "attachment; filename*=utf-8''Agent%20%C3%9Cn%C3%AFcode.zip" {
+	if string(body) != "zip" || resp.Header.Get("Content-Disposition") != "" {
 		t.Fatalf("body %q, disposition %q", body, resp.Header.Get("Content-Disposition"))
 	}
 	if ct := resp.Header.Get("Content-Type"); ct != "application/zip" {
@@ -230,7 +234,7 @@ func TestFileServed(t *testing.T) {
 func TestFileOnlyForBodylessGET(t *testing.T) {
 	h, files, srv, core := filesRig(t)
 	files.grant(stratA, "setup.exe", []byte("file"))
-	h.SetStrategies([]protocol.DistributionStrategy{strategy(stratA, "/updates/setup.exe", "")})
+	h.SetStrategies([]protocol.DistributionStrategy{strategy(stratA, "/updates/setup.exe")})
 	msg := buildPayload(3, []byte("hello-encrypted"), testUUID)
 
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
@@ -284,11 +288,11 @@ func TestFileRefused(t *testing.T) {
 	h, files, srv, _ := filesRig(t)
 	files.grant(stratC, "c.bin", []byte("c"))
 	h.SetStrategies([]protocol.DistributionStrategy{
-		strategy(stratA, "/one", ""),
+		strategy(stratA, "/one"),
 		// Two at one path: asked for by id, the next when core says one no
 		// longer serves.
-		typed(strategy(stratC, "/two", "c.txt"), "text/plain; charset=utf-8"),
-		typed(strategy(stratB, "/two", "b.pdf"), "application/pdf"),
+		typed(strategy(stratC, "/two"), "text/plain; charset=utf-8"),
+		typed(strategy(stratB, "/two"), "application/pdf"),
 	})
 
 	assertPlain404(t, get(t, srv.URL+"/one"), "refused")
@@ -298,9 +302,9 @@ func TestFileRefused(t *testing.T) {
 	if string(body) != "c" {
 		t.Fatalf("/two: %d %q", resp.StatusCode, body)
 	}
-	// The name and type of the strategy core granted, not the one it refused.
-	if ct, cd := resp.Header.Get("Content-Type"), resp.Header.Get("Content-Disposition"); ct != "text/plain; charset=utf-8" || cd != "attachment; filename=c.txt" {
-		t.Fatalf("/two: type %q, disposition %q", ct, cd)
+	// The type of the strategy core granted, not the one it refused.
+	if ct := resp.Header.Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+		t.Fatalf("/two: type %q", ct)
 	}
 	if got := files.askedFor(); strings.Join(got, ",") != stratA+","+stratB+","+stratC {
 		t.Fatalf("asked for %v", got)
@@ -322,7 +326,7 @@ func TestFileRefused(t *testing.T) {
 
 func TestFileCoreTrouble(t *testing.T) {
 	h, files, srv, _ := filesRig(t)
-	h.SetStrategies([]protocol.DistributionStrategy{strategy(stratA, "/x", "")})
+	h.SetStrategies([]protocol.DistributionStrategy{strategy(stratA, "/x")})
 
 	// Core does not answer the fetch.
 	files.mu.Lock()
@@ -357,7 +361,7 @@ func TestFileNotTheFile(t *testing.T) {
 		files.mu.Lock()
 		files.corrupt = true
 		files.mu.Unlock()
-		h.SetStrategies([]protocol.DistributionStrategy{strategy(stratA, "/f", "")})
+		h.SetStrategies([]protocol.DistributionStrategy{strategy(stratA, "/f")})
 
 		resp := get(t, srv.URL+"/f")
 		body, err := io.ReadAll(resp.Body)
@@ -374,7 +378,7 @@ func TestFileNotTheFile(t *testing.T) {
 func TestFileDraining(t *testing.T) {
 	h, files, srv, _ := filesRig(t)
 	files.grant(stratA, "a", []byte("a"))
-	h.SetStrategies([]protocol.DistributionStrategy{strategy(stratA, "/a", "")})
+	h.SetStrategies([]protocol.DistributionStrategy{strategy(stratA, "/a")})
 	h.SetDraining(true)
 	assertPlain404(t, get(t, srv.URL+"/a"), "draining")
 	if got := files.askedFor(); len(got) != 0 {
@@ -396,7 +400,7 @@ func TestSetStrategies(t *testing.T) {
 	files.grant(stratA, "a", []byte("a"))
 	files.grant(stratB, "b", []byte("b"))
 	h.SetStrategies([]protocol.DistributionStrategy{
-		strategy(stratA, "/a", ""),
+		strategy(stratA, "/a"),
 		{StrategyID: stratB, Params: map[string]any{"path": 7}},
 		{StrategyID: stratC, Params: map[string]any{"path": "relative"}},
 	})
@@ -419,7 +423,7 @@ func TestSetStrategies(t *testing.T) {
 	}
 
 	// /a stops; /b serves.
-	h.SetStrategies([]protocol.DistributionStrategy{strategy(stratB, "/b", "")})
+	h.SetStrategies([]protocol.DistributionStrategy{strategy(stratB, "/b")})
 	assertPlain404(t, get(t, srv.URL+"/a"), "/a after it stopped")
 	resp = get(t, srv.URL+"/b")
 	_ = resp.Body.Close()
@@ -451,7 +455,7 @@ func TestContentType(t *testing.T) {
 		"text/plain\r\nSet-Cookie: x=1": "application/octet-stream",
 		"text/plain; charset":           "application/octet-stream",
 	} {
-		s := strategy(stratA, "/x", "")
+		s := strategy(stratA, "/x")
 		if v != nil {
 			s.Params["content_type"] = v
 		}
@@ -475,7 +479,7 @@ func TestNoFilesWithoutOption(t *testing.T) {
 	core := newTestLogosCore(t)
 	defer core.Close()
 	h := NewHandler("http-test", CoreConfig{BaseURL: core.URL()}, RuntimeConfig{MaxBodyBytes: testMaxBody})
-	h.SetStrategies([]protocol.DistributionStrategy{strategy(stratA, "/a", "")})
+	h.SetStrategies([]protocol.DistributionStrategy{strategy(stratA, "/a")})
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 	assertPlain404(t, get(t, srv.URL+"/a"), "no files")

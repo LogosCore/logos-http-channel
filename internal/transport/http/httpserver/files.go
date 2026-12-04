@@ -34,7 +34,6 @@ import (
 // them).
 const (
 	paramPath        = "path"
-	paramSaveAs      = "save_as"
 	paramContentType = "content_type"
 )
 
@@ -62,7 +61,6 @@ func WithFiles(f Files) Option {
 // servedFile is a strategy as the handler serves it.
 type servedFile struct {
 	id          string
-	saveAs      string
 	contentType string
 }
 
@@ -95,8 +93,7 @@ func (h *Handler) SetStrategies(strategies []protocol.DistributionStrategy) {
 			slog.Warn("distribution: a strategy with no path is not served", "strategy_id", s.StrategyID, "path", s.Params[paramPath])
 			continue
 		}
-		saveAs, _ := s.Params[paramSaveAs].(string)
-		next[path] = append(next[path], servedFile{id: s.StrategyID, saveAs: saveAs, contentType: contentType(s)})
+		next[path] = append(next[path], servedFile{id: s.StrategyID, contentType: contentType(s)})
 	}
 	for _, list := range next {
 		// Asked for in this order when several serve one path.
@@ -201,7 +198,6 @@ func (h *Handler) serveFile(rw http.ResponseWriter, r *http.Request, served []se
 	hd := w.Header()
 	hd.Set("Content-Type", granted.contentType)
 	hd.Set("Content-Length", strconv.FormatInt(grant.File.Size, 10))
-	hd.Set("Content-Disposition", disposition(granted.saveAs, grant.File.Name))
 	// Every GET is a download core counts: no cache may answer one for it.
 	hd.Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
@@ -252,21 +248,6 @@ func contentType(s protocol.DistributionStrategy) string {
 	slog.Warn("distribution: a strategy's content_type is not a media type; served as "+defaultContentType,
 		"strategy_id", s.StrategyID, "content_type", v)
 	return defaultContentType
-}
-
-// disposition is the Content-Disposition the file goes with: an attachment
-// saved as the strategy's save_as, else as the file's name.
-func disposition(saveAs, fileName string) string {
-	name := fileName
-	if saveAs != "" {
-		name = saveAs
-	}
-	// FormatMediaType encodes a name beyond ASCII (RFC 2231), and gives ""
-	// for one it cannot.
-	if v := mime.FormatMediaType("attachment", map[string]string{"filename": name}); v != "" {
-		return v
-	}
-	return "attachment"
 }
 
 // writeError is the client's side of a copy failing.

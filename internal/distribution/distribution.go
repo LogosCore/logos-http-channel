@@ -15,7 +15,6 @@ import (
 // The params' keys.
 const (
 	ParamPath        = "path"
-	ParamSaveAs      = "save_as"
 	ParamContentType = "content_type"
 )
 
@@ -31,13 +30,11 @@ const contentTypePattern = `^[\w.+-]+/[\w.+-]+( *; *[\w.+-]+=[\w.+-]+)*$`
 // channel matches the request's path alone).
 const pathPattern = `^/[^?#\s]*$`
 
-// saveAsPattern is a file name: no directory, nothing that breaks a header.
-const saveAsPattern = `^[^/\\\r\n]*$`
-
 // Schema returns the distribution declaration. Every field has a number, as
 // every field a channel declares has: a number stays its field's, a new
 // field takes the next one and a removed field's is never given again
-// (TestFieldNumbers pins them).
+// (TestFieldNumbers pins them; 2 was save_as, the download's name: a
+// download goes with none, and a client names it after the path).
 func Schema() protocol.DistributionSchema {
 	return protocol.DistributionSchema{
 		Fields: []protocol.FieldSpec{
@@ -46,19 +43,13 @@ func Schema() protocol.DistributionSchema {
 				Format:   protocol.FormatPath,
 				Required: true, Pattern: pathPattern, MaxLength: 1024,
 				Placeholder: "/updates/setup.exe",
-				Description: "Where the channel serves the file, on every address it is reached at: a GET to this path with no body gets the file, one download each, while the strategy is active; anything else gets the 404 any failure gets. Matched exactly, case and trailing slash included, without the query. Other requests to it (a body, another method, a WebSocket) still carry minion messages.",
+				Description: "Where the file is served: a GET with no body to exactly this path (case and trailing slash count, the query does not) gets it, one download each; other requests to it still carry minion messages. A client names the download after the path's last part, so end it with the file's name (setup.exe).",
 			},
 			{
-				Key: ParamSaveAs, Num: 2, Type: protocol.FieldString, Label: "Saved as", Order: 2,
-				Pattern: saveAsPattern, MaxLength: 255,
-				Placeholder: "setup.exe",
-				Description: "The name a browser saves the download under (Content-Disposition). Empty: the file's own name.",
-			},
-			{
-				Key: ParamContentType, Num: 3, Type: protocol.FieldString, Label: "Content type", Order: 3,
+				Key: ParamContentType, Num: 3, Type: protocol.FieldString, Label: "Content type", Order: 2,
 				Format:  protocol.FormatMediaType,
 				Default: DefaultContentType, Pattern: contentTypePattern, MaxLength: 255,
-				Description: "The download's Content-Type: application/octet-stream (the default) has a browser save any file; a type it can show (application/pdf, image/png, text/plain) may be opened in the browser instead.",
+				Description: "The download's Content-Type. application/octet-stream (the default) has a browser save the file; a type it can show (application/pdf, image/png, text/plain) opens in it.",
 			},
 		},
 		Summary: []string{ParamPath},

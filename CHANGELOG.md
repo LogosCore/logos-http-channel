@@ -5,6 +5,16 @@ From v3.7.3 on, releases that only take new tags of `logos-golang-protocol`,
 v3.7.17 bar v3.7.15, v3.8.2 to v3.8.25 bar v3.8.5 and v3.8.7, v3.9.2, v3.10.2, v3.14.1) are not
 listed: their tags say which.
 
+## v3.17.0
+
+- **Downloads go with no name.** The distribution param `save_as` is gone
+  (its number, 2, retired), and so is the `Content-Disposition` header: a
+  client names a download after the path's last part, so a strategy's
+  `path` ends with the name the file should have (`/updates/setup.exe`),
+  and a browser shows a type it can (a PDF, an image) rather than saving
+  it. A strategy that still has a `save_as` is served as before, the param
+  ignored; core shows it as a param the channel no longer declares.
+
 ## v3.16.0
 
 - **File distribution.** The channel declares the params of the

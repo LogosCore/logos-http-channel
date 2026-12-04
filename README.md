@@ -179,8 +179,7 @@ params a strategy naming it takes:
 
 | Key | Num | Type | Notes |
 | --- | --- | --- | --- |
-| `path` | 1 | string, required | Where the file is served: from `/`, no query, fragment or whitespace, up to 1024 characters. Shown for the strategy (`summary`). |
-| `save_as` | 2 | string | The name a browser saves the download under (`Content-Disposition`); empty, the file's own name. No `/`, `\` or line break. |
+| `path` | 1 | string, required | Where the file is served: from `/`, no query, fragment or whitespace, up to 1024 characters. Shown for the strategy (`summary`). The download goes with no name: a client saves it under the path's last part (`/updates/setup.exe`: `setup.exe`), so end the path with the name it should have. |
 | `content_type` | 3 | string, `media_type` format | The download's `Content-Type`, default `application/octet-stream` (a browser saves any file); a type it can show (`application/pdf`, `text/plain; charset=utf-8`) may open in it instead. A media type with parameters, up to 255 characters; core's web app suggests common ones by type, name or extension. |
 
 Core tells the instance which strategies serve now (on, before their end,
@@ -195,9 +194,10 @@ the channel serves each one's path:
   taking one download off, and the channel streams the file from core's
   link: `200`, the strategy's `Content-Type` (`application/octet-stream`
   when it names none: not the type core detected at upload), the file's
-  `Content-Length`,
-  `Content-Disposition: attachment` with the name, and `Cache-Control:
-  no-store` (every `GET` is a download core counts).
+  `Content-Length` and `Cache-Control: no-store` (every `GET` is a download
+  core counts); no `Content-Disposition`, so a client names the file after
+  the path, and a browser shows a type it can (a PDF, an image) rather than
+  saving it. Number 2 (`save_as`, once the download's name) is retired.
 - **Who it is for** goes with each fetch, and core records it with its
   outcome (granted, or refused and why) on the file's group page: the
   client's IP address (the leftmost `X-Forwarded-For` address, else
