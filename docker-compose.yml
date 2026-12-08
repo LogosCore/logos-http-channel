@@ -22,14 +22,19 @@ services:
       LISTEN_ADDR: ":8080"
       HEALTH_LISTEN_ADDR: ":8081"
       LOGOS_CORE_BASE_URL: ${LOGOS_CORE_BASE_URL:-http://logos-core-dev:8002}
+      # Core's certificate, for HTTPS and AMQP over TLS to its front (pinned,
+      # or not checked); a CA file is mounted and named in LOGOS_CORE_CA_FILE.
+      LOGOS_CORE_CERT_SHA256: ${LOGOS_CORE_CERT_SHA256:-}
+      LOGOS_CORE_TLS_INSECURE: ${LOGOS_CORE_TLS_INSECURE:-}
       CORE_SYNC_TIMEOUT: ${CORE_SYNC_TIMEOUT:-30s}
       MAX_BODY_BYTES: ${MAX_BODY_BYTES:-1048576}
       LOG_FORMAT: ${LOG_FORMAT:-json}
       RABBITMQ_HOST: ${RABBITMQ_HOST:-logos-rabbitmq}
-      RABBITMQ_PORT: ${RABBITMQ_PORT:-5672}
+      RABBITMQ_PORT: ${RABBITMQ_PORT:-}
       RABBITMQ_USER: ${RABBITMQ_USER:-logos}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}
       RABBITMQ_VHOST: ${RABBITMQ_VHOST:-/}
+      RABBITMQ_TLS: ${RABBITMQ_TLS:-false}
       # For testing: core can slow every message (simulated_latency, 0s
       # until set on the channel's page) to reproduce a slow link.
       SIMULATE_LATENCY: ${SIMULATE_LATENCY:-true}

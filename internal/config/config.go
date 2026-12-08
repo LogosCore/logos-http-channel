@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"github.com/logoscore/logos-golang-module-core/pkg/module"
 	"net"
 	"net/url"
 	"os"
@@ -81,21 +82,14 @@ func LoadFromEnv(envFilePath string) (Config, error) {
 	}
 	cfg.CoreSyncTimeout = timeout
 
-	// Core's broker: its user is logos-core's RABBITMQ_DEFAULT_USER; its
-	// password (RABBITMQ_DEFAULT_PASS) has no default that could fit.
-	password := os.Getenv("RABBITMQ_PASSWORD")
-	if password == "" {
-		return Config{}, fmt.Errorf("RABBITMQ_PASSWORD is required: core's broker password (logos-core's RABBITMQ_DEFAULT_PASS)")
+	// Core's broker (module-core's BrokerURL): RABBITMQ_HOST, _PORT, _USER,
+	// _PASSWORD (required: logos-core's RABBITMQ_DEFAULT_PASS), _VHOST, and
+	// RABBITMQ_TLS for AMQP over TLS to core's front from another host.
+	broker, err := module.BrokerURL(nil)
+	if err != nil {
+		return Config{}, err
 	}
-	vhost := envOrDefault("RABBITMQ_VHOST", "/")
-	cfg.RabbitMQURL = (&url.URL{
-		Scheme: "amqp",
-		User:   url.UserPassword(envOrDefault("RABBITMQ_USER", "logos"), password),
-		Host:   net.JoinHostPort(envOrDefault("RABBITMQ_HOST", "localhost"), envOrDefault("RABBITMQ_PORT", "5672")),
-		// amqp091 takes the vhost from the path minus its leading "/", so the
-		// default "/" vhost becomes the path "//".
-		Path: "/" + vhost,
-	}).String()
+	cfg.RabbitMQURL = broker
 
 	cfg.LogFormat = strings.ToLower(envOrDefault("LOG_FORMAT", "json"))
 	if cfg.LogFormat != "json" && cfg.LogFormat != "text" {

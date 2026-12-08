@@ -435,6 +435,7 @@ Environment variables:
 - `RABBITMQ_HOST` / `RABBITMQ_PORT` / `RABBITMQ_USER` / `RABBITMQ_VHOST`
   (defaults: `localhost` / `5672` / `logos` / `/`) — core's control-plane broker
 - `RABBITMQ_PASSWORD` (required) — the broker's password, logos-core's `RABBITMQ_DEFAULT_PASS`
+- `RABBITMQ_TLS` (`true`: AMQP over TLS, port 5671 by default, to core's front from another host, trusting its certificate as `LOGOS_CORE_CA_FILE`, `LOGOS_CORE_CERT_SHA256` or `LOGOS_CORE_TLS_INSECURE` say)
 - `SIMULATE_LATENCY` (default: `false`) — for testing: declares the `simulated_latency` and `simulated_latency_jitter` properties, with which core can slow every message the channel carries ([Simulated latency](#simulated-latency)); `true` or `false`
 
 `.env` fallback: pass path with `--config <path>`. Existing env vars take precedence.
