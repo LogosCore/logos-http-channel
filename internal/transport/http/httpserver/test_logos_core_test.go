@@ -8,8 +8,17 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/logoscore/logos-golang-module-core/pkg/lifecycle"
 	protocol "github.com/logoscore/logos-golang-protocol/protocol"
 )
+
+// The link secrets the test core gave the instances the tests run as, as
+// core does at registration: kept where the channel's clients read them
+// (lifecycle.LinkSecret).
+func init() {
+	lifecycle.SetLinkSecret("http-main", "test-link-secret-main")
+	lifecycle.SetLinkSecret("http-test", "test-link-secret-test")
+}
 
 type testLogosCore struct {
 	t      *testing.T
@@ -31,6 +40,12 @@ func (c *testLogosCore) handleSync(w http.ResponseWriter, r *http.Request) {
 	in, err := readSync(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	// As core: a request without the secret its instance was given is
+	// refused as an unregistered instance's.
+	if want := lifecycle.LinkSecret(in.ChannelInstance); want == "" || r.Header.Get(protocol.HeaderLinkSecret) != want {
+		http.Error(w, "channel instance not registered", http.StatusForbidden)
 		return
 	}
 	c.mu.Lock()

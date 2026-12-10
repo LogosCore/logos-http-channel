@@ -5,6 +5,13 @@ From v3.7.3 on, releases that only take new tags of `logos-golang-protocol`,
 v3.7.17 bar v3.7.15, v3.8.2 to v3.8.25 bar v3.8.5 and v3.8.7, v3.9.2, v3.10.2, v3.14.1, v3.17.1, v3.17.2, v3.18.1) are not
 listed: their tags say which.
 
+## v3.18.2
+
+- **Fixed: core refused every minion message.** The sync request the
+  channel builds itself carried no link secret, so core answered 403 (the
+  minion saw 404) to every check-in since v3.18.0; channel-core's clients
+  (WebSockets, file distribution) were not affected.
+
 ## v3.18.0
 
 - **Core's broker over TLS.** `RABBITMQ_TLS=true`: AMQP over TLS to core's

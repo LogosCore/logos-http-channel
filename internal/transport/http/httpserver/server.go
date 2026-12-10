@@ -16,6 +16,7 @@ import (
 
 	"github.com/logoscore/logos-golang-channel-core/v3/pkg/syncclient"
 	"github.com/logoscore/logos-golang-module-core/pkg/coretls"
+	"github.com/logoscore/logos-golang-module-core/pkg/lifecycle"
 	protocol "github.com/logoscore/logos-golang-protocol/protocol"
 )
 
@@ -431,13 +432,16 @@ func parseUUID(s string) ([]byte, error) {
 // syncWithCore posts inbound to core, the ciphertext as the raw body, and
 // returns its reply and HTTP status (0 when no response arrived). The
 // message id doubles as X-Request-Id so core's logs can be matched with the
-// channel's.
+// channel's. Core takes it only with the link secret the instance's latest
+// registration gave (protocol.HeaderLinkSecret; docs: Module Lifecycle, The
+// link secret): without it, every message is refused (403).
 func syncWithCore(ctx context.Context, client *http.Client, syncURL string, inbound protocol.InboundMinionMessage) (protocol.OutboundMinionMessage, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, syncURL, bytes.NewReader(inbound.Data))
 	if err != nil {
 		return protocol.OutboundMinionMessage{}, 0, err
 	}
 	inbound.SetHeaders(req.Header)
+	req.Header.Set(protocol.HeaderLinkSecret, lifecycle.LinkSecret(inbound.ChannelInstance))
 	req.Header.Set("X-Request-Id", inbound.MessageID)
 
 	resp, err := client.Do(req)
